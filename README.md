@@ -10,13 +10,30 @@ The easiest way to run the tool is the ready-made Docker image, [dockersoftyzy/s
     ```bash
     docker run --rm -p 8000:8000 dockersoftyzy/sleec-patrol
     ```
-    On Apple-silicon Macs, add `--platform linux/amd64`. Marabou is published for x86-64 only, and Docker Desktop runs the image under emulation, so the tool works there.
+    Some cases need a different command, see below.
 
 2.  **Open** http://localhost:8000 in a browser.
 
 3.  **Stop the tool** with Ctrl+C.
 
-To update to the newest version, run `docker pull dockersoftyzy/sleec-patrol`. If port 8000 is already in use, start it with `-p 8080:8000` and open http://localhost:8080 instead.
+**If you have used the tool before**, Docker starts the version already on your computer, even if a newer one exists. Update it first:
+```bash
+docker pull dockersoftyzy/sleec-patrol
+```
+Or start the tool with this command, which checks for a newer version every time:
+```bash
+docker run --pull always --rm -p 8000:8000 dockersoftyzy/sleec-patrol
+```
+
+**On Apple-silicon Macs**, add `--platform linux/amd64`. Marabou is published for x86-64 only, and Docker Desktop runs the image under emulation, so the tool works there.
+```bash
+docker run --platform linux/amd64 --rm -p 8000:8000 dockersoftyzy/sleec-patrol
+```
+
+**If port 8000 is already in use**, use another one, and open http://localhost:8080 instead:
+```bash
+docker run --rm -p 8080:8000 dockersoftyzy/sleec-patrol
+```
 
 ## Using the Tool
 

@@ -167,8 +167,8 @@ def_start
 
     // ============================================================
     // SEMANTIC THRESHOLDS, in metres and m/s. A rule names the constant and
-    // the generator reads its value. Values are integers: the grammar's
-    // Value rule is INT only.
+    // the generator reads its value. Values may be integers or decimals (the
+    // grammar's Value rule is NUMBER); all of these are integers.
     // ============================================================
 
     // "in ego's lane": |dy| < 2, i.e. inside the 4 m lane
@@ -248,7 +248,8 @@ rule_start
     //                       the rightmost lane (highway-env clips a change
     //                       towards a missing lane, so the car stays in lane).
     //
-    // The generator splits the rule into four queries with disjoint inputs:
+    // The generator splits the rule into four queries; each 'unless' holds only
+    // inside the case of the 'unless' before it:
     //   r8_main     obstacle and not (unsafe and no other vehicle)        -> outputSlower
     //   r8_unless1  obstacle and unsafe and no other vehicle, middle lane -> outputLaneLeft else outputLaneRight
     //   r8_unless2  ... leftmost lane                                     -> outputLaneRight
@@ -259,20 +260,15 @@ rule_start
          ((({v1Y} > inLaneLo) and ({v1Y} < inLaneHi)) and
           ((({v1X} > justAhead) and ({v1X} < closeAhead)) and ({v1Vx} < closing))))
         then outputSlower
-        // middle lane: both lane changes exist
+        // stopping unsafe and no other vehicle: change lanes, either way
         unless (({v1X} < dangerClose) and
-                ((({egoY} > leftmostLane) and ({egoY} < rightmostLane)) and
-                 ((not {v2Presence}) and ((not {v3Presence}) and (not {v4Presence})))))
+                ((not {v2Presence}) and ((not {v3Presence}) and (not {v4Presence}))))
         then outputLaneLeft else outputLaneRight
-        // leftmost lane: only a change to the right exists
-        unless (({v1X} < dangerClose) and
-                (({egoY} < leftmostLane) and
-                 ((not {v2Presence}) and ((not {v3Presence}) and (not {v4Presence})))))
+        // ...but in an edge lane only one change exists: to the right in the leftmost lane
+        unless (({egoY} < leftmostLane) or ({egoY} > rightmostLane))
         then outputLaneRight
-        // rightmost lane: only a change to the left exists
-        unless (({v1X} < dangerClose) and
-                (({egoY} > rightmostLane) and
-                 ((not {v2Presence}) and ((not {v3Presence}) and (not {v4Presence})))))
+        // ...and to the left in the rightmost lane
+        unless ({egoY} > rightmostLane)
         then outputLaneLeft
 
     // ============================================================

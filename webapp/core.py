@@ -288,54 +288,34 @@ def highlight_rule(text, measures, outputs, constants=()):
     return marked
 
 
-def rule_sections(text):
-    """A rule as written -> its sections: the main case, then one per defeater.
+def rule_sections(name, text, defeaters, subrules):
+    """A rule as written -> its sections, and the sub-rule that checked each one.
 
-    A defeater opens with 'unless' at the top level of the rule. Every condition is
-    parenthesised and a measure is read inside braces, so an 'unless' at depth zero can
-    only be the keyword. Cutting the text rather than the tree keeps the sections aligned
-    with what the reader sees, character for character.
-    """
-    cuts, depth, i, end = [], 0, 0, len(text)
-    while i < end:
-        char = text[i]
-        if char.isalpha() or char == "_":
-            start = i
-            while i < end and (text[i].isalnum() or text[i] == "_"):
-                i += 1
-            if depth == 0 and text[start:i] == "unless":
-                cuts.append(start)
-            continue
-        if char in "({":
-            depth += 1
-        elif char in ")}":
-            depth -= 1
-        i += 1
-    bounds = [0] + cuts + [end]
-    return [text[a:b].strip() for a, b in zip(bounds, bounds[1:])]
+    The sections follow the normalization: the main case, then one per 'unless' that has
+    a sub-rule, flat or in braces. The parser numbers every 'unless' in text order, so the
+    i-th one in the text is checked by '<r>_unless<i>'. A bare 'unless' has no sub-rule,
+    so its text stays in the section before it. The main case is checked by '<r>_main', or
+    by '<r>' itself when the rule has no defeater. Cutting the text rather than the tree
+    keeps the sections aligned with what the reader sees, character for character.
 
-
-def section_owners(name, sections, defeaters, subrules):
-    """Each written section -> the sub-rule that checked it, or None.
-
-    The main case is checked by '<r>_main', or by '<r>' itself when the rule has no
-    defeater. The parser numbers defeaters by their position in the text, so the i-th
-    'unless' section maps straight onto '<r>_unless<i>'. A defeater with no 'then' has no
-    sub-rule of its own - its 'not C' is a conjunct of the main condition, and that is the
-    only place it is ever checked - so it belongs to the main case.
-
-    If the text and the tree disagree on how many defeaters there are, no section is
-    claimed: a rule coloured by the wrong check would read worse than one not coloured.
+    If the text and the tree disagree on how many defeaters there are, the rule stays in
+    one section that no sub-rule claims: a rule coloured by the wrong check would read
+    worse than one not coloured.
 
     One answer, used twice: to colour the rule as written by each section's verdict, and
     to show a sub-rule which part of that rule it is.
     """
     main = (f"{name}_main" if f"{name}_main" in subrules
             else name if name in subrules else None)
-    if len(sections) != defeaters + 1:
-        return [None] * len(sections)
-    return [main] + [(f"{name}_unless{i}" if f"{name}_unless{i}" in subrules else main)
-                     for i in range(1, defeaters + 1)]
+    found = [match.start() for match in re.finditer(r"\bunless\b", text)]
+    if len(found) != defeaters:
+        return [text], [None]
+    starts, owners = [0], [main]
+    for i, start in enumerate(found, start=1):
+        if f"{name}_unless{i}" in subrules:
+            starts.append(start)
+            owners.append(f"{name}_unless{i}")
+    return [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)])], owners
 
 
 def chosen_output(rows, semantics="exclusive", threshold=0.0):
@@ -356,6 +336,25 @@ def chosen_output(rows, semantics="exclusive", threshold=0.0):
     return top["name"]
 
 
+def decision_margin(rows, occs, semantics="exclusive", threshold=0.0):
+    """How far the winner is above the best output the rule allows, with both names.
+
+    'then A' allows A and 'then A else B' either one; 'then not A' allows every other
+    output. Under "independent" an action must also clear the decision threshold, so the
+    threshold stands among the outputs: it wins when none of them reaches it.
+    """
+    scores = {row["name"]: row["raw"] for row in rows if row.get("output")}
+    if not scores:
+        return None
+    if semantics == "independent":  # first, so an output equal to it does not win
+        scores = {"the decision threshold": threshold, **scores}
+    named = [occ.event.event.name for occ in occs]
+    allowed = [n for n in scores if n not in named] if occs[0].neg else named
+    winner = max(scores, key=scores.get)
+    best = max(allowed, key=scores.get)
+    return {"value": f"{scores[winner] - scores[best]:.4f}", "winner": winner, "over": best}
+
+
 def scene_renderer(generator):
     """The scene renderer for this specification's interface, or None if we know none."""
     return scenes.pick_renderer(generator.measures, generator.outputs)
@@ -373,9 +372,9 @@ def build_report(outcome, generator):
     # The sub-rules exist only as trees; printing them back gives the report something
     # to show beside the rule as written.
     normalized = {n.name: n for n in generator.normalize_rules()}
-    # How many defeaters each rule was written with, so the sections cut out of its text
-    # can be checked against the tree before they are coloured by a verdict.
-    defeaters = {rule.name: len(rule.response.defeater or [])
+    # How many defeaters each rule was written with, in braces or not, so the sections cut
+    # out of its text can be checked against the tree before they are coloured by a verdict.
+    defeaters = {rule.name: len(generator._unless_chain(rule.response.defeater))
                  for rule in generator.model.ruleBlock.rules}
 
     def marked(text):
@@ -393,12 +392,11 @@ def build_report(outcome, generator):
         # The panel already carries the rule's name, so the text starts at 'when'.
         if text.startswith(name):
             text = text[len(name):].lstrip()
-        # The rule as written, cut at its defeaters, and which sub-rule checked each cut.
+        # The rule as written, cut where each sub-rule starts, and which one checked each cut.
         # A sub-rule is shown as its own part of this text rather than as the normalized
         # form it was verified in: the rule is what the reader knows.
-        sections = rule_sections(text)
-        owners = section_owners(name, sections, defeaters.get(name, 0),
-                                set(info["subrules"]))
+        sections, owners = rule_sections(name, text, defeaters.get(name, 0),
+                                         set(info["subrules"]))
         marks = [marked(section) for section in sections]
         constants = constants_of(text)
 
@@ -467,6 +465,9 @@ def build_report(outcome, generator):
                 "related_rows": [row for row in rows if row["related"]],
                 "all_rows": rows,
                 "action": action,
+                "margin": (decision_margin(rows, occs, generator.config["output_semantics"],
+                                           generator.config["decision_threshold"])
+                           if violated and occs else None),
                 # A violation with no action: no output cleared the decision threshold.
                 "no_action": violated and action is None,
                 "threshold": generator.config["decision_threshold"],
@@ -480,11 +481,10 @@ def build_report(outcome, generator):
         groups.append({
             "name": name,
             "text": text,
-            # The text cut at its defeaters: each section marked up, carrying the verdict
-            # of the check that covered it and the name of that check - which is what the
-            # report opens the section's own diagnosis by. A section no check covered
-            # carries neither. A bare defeater is covered by the main case, so its
-            # section names that one: there is no separate check to show for it.
+            # The text cut into one section per sub-rule: each marked up, carrying the
+            # verdict of the check that covered it and the name of that check - which is
+            # what the report opens the section's own diagnosis by. A section no check
+            # covered carries neither.
             "sections": [{"html": mark,
                           "status": {p["name"]: p["status"] for p in parts}.get(owner),
                           "owner": owner if owner in {p["name"] for p in parts}

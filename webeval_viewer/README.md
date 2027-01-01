@@ -16,6 +16,20 @@ or delete.
 Only `/api/*` (the answers) is behind the login (`functions/_middleware.js`). The page
 files and the study data in `public/` are public, like the study site itself.
 
+## Version: delivered, older
+
+This viewer shows the delivered study: do not rebuild it (built 2026-10-23).
+It reads several `unless` the older way. For `when A then B unless C then D unless E then F`:
+
+| Part | Here (older) | Current parser and webapp |
+|---|---|---|
+| main | A and (not C) and (not E) → B | A and (not C) → B |
+| unless1 | A and C → D | A and C and (not E) → D |
+| unless2 | A and E → F | A and C and E → F |
+
+The new reading is in `verifier/sleec2marabou_parser.py`, which the webapp uses. Highway r8
+is also the older one here: a vehicle 5–10 m ahead, now 5–30 m.
+
 ## Layout
 
 ```
@@ -36,6 +50,8 @@ webeval_viewer/
 ```
 
 ## The data
+
+**For a new study only.** Do not run this for the delivered one (see *Version* above).
 
 Each answer is shown against `public/data`, so this has to be the same data the study
 site serves. Build it from the same prerun answers and content as the study, whenever the

@@ -524,8 +524,9 @@
           <li><code>measure &lt;name&gt;: numeric</code> or
               <code>measure &lt;name&gt;: boolean</code> — a quantity the rules read
               (e.g. <code>measure v1X: numeric</code>).</li>
-          <li><code>constant &lt;NAME&gt; = &lt;integer&gt;</code> — a named threshold
-              (e.g. <code>constant dangerClose = 10</code>). Values are whole numbers.</li>
+          <li><code>constant &lt;NAME&gt; = &lt;number&gt;</code> — a named threshold
+              (e.g. <code>constant dangerClose = 10</code>). Values may be whole
+              numbers or decimals (e.g. <code>0.5</code>).</li>
         </ul>
         <p>Two conventions tie the declarations to the network file: the <b>measures are
            its inputs, in declaration order</b>, and the <b>output events are its outputs,
@@ -559,8 +560,21 @@
               measures is not linear and is refused.</li>
           <li>Negation is <code>(not &lt;condition&gt;)</code>
               (e.g. <code>(not {v2Presence})</code>).</li>
+          <li><b>A response takes one of three forms:</b>
+            <ul>
+              <li><code>then &lt;output&gt;</code>: the network must take this
+                  action.</li>
+              <li><code>then not &lt;output&gt;</code>: the network must not take this
+                  action.</li>
+              <li><code>then &lt;output&gt; else &lt;output&gt;</code>: the network must
+                  take one of these actions, whichever it is. More <code>else</code> can
+                  follow, but <code>not</code> cannot be used with
+                  <code>else</code>.</li>
+            </ul></li>
           <li><code>unless … then …</code> is a defeater: the exception that replaces the
-              response while its condition holds. A rule may carry several.</li>
+              response while its condition holds. A rule may carry several: each one
+              applies only inside the case of the one before it, with or without
+              braces.</li>
         </ul>
 
         <h3>Relations</h3>
@@ -579,6 +593,20 @@
               true.</li>
           <li><code>measure opposite &lt;A&gt; &lt;B&gt;</code> — exactly one of them is
               true.</li>
+        </ul>
+
+        <h3>Not supported</h3>
+        <p>A check looks at one decision of the network, so anything about events over time
+           is refused with an error:</p>
+        <ul>
+          <li><b>In rules:</b> <code>otherwise</code>, <code>within</code>,
+              <code>eventually</code></li>
+          <li><b>In relations:</b> <code>witness</code>, <code>mutualExclusive</code>,
+              <code>equal</code> and <code>happenBefore</code> between events,
+              <code>causation</code>, <code>includes</code>, <code>forbid</code>,
+              <code>when … then … until</code></li>
+          <li><b>Whole blocks:</b> <code>concern_start</code>,
+              <code>purpose_start</code></li>
         </ul>
         {% if example_spec %}
           <h3>A complete example</h3>
