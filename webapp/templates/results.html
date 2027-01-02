@@ -317,6 +317,8 @@
     .net-out .action.compliant { color: #4F6A36; }
     .net-out .action.violated { color: var(--danger-text); }
     .net-out .action.unverified { color: var(--warn-text); }
+    .net-out .action.info { color: var(--info); }
+    .net-out .aside { color: var(--text); }
     .scene svg { display: block; }
 
     /* the full counter-example, behind a button-looking toggle */
@@ -524,7 +526,7 @@
       <div class="io-split">
         {{ io_table(measures, rows | rejectattr("output") | list,
                     "measure" if mark else "", flag, roles) }}
-        {{ io_table("Expected responses", rows | selectattr("output") | list,
+        {{ io_table("Network outputs", rows | selectattr("output") | list,
                     "output" if mark else "", flag, roles) }}
       </div>
     {% endif %}
@@ -541,9 +543,9 @@
       {# What this panel holds, and where the words in it are explained. As on the form,
          the guide opens from the phrase that names it rather than from a button. #}
       <p class="explain">The specification and the model it was checked against are named
-        below, with how many of its rules were verified and how they came out. The figures
-        count rules as they are written, not the alternatives each one is split into.
-        Please see the
+        below, with how many of its rules were verified and how they came out. The counts
+        below refer to whole rules, except <b>Checks run</b>, which gives the number of
+        sub-rules verified. Please see the
         <a href="#" id="guide-btn" data-dialog="guide">instructions for reading this
         report</a>, which set out what each verdict means and how the counts are made.</p>
 
@@ -558,11 +560,14 @@
           <dd class="name">{{ run.spec_name }}</dd>
         </div>
         <div><dt>Model under test</dt><dd class="name">{{ run.network_name }}</dd></div>
+        <div><dt>Output semantics</dt><dd>{{ run.semantics | capitalize }}</dd></div>
+        <div><dt>Decision threshold</dt>
+          <dd>{{ run.threshold if run.semantics == "independent" else "not used" }}</dd></div>
         <div><dt>Rules verified</dt><dd>{{ run.groups | length }}</dd></div>
         <div><dt>Compliant rules</dt><dd>{{ counts.COMPLIANT }}</dd></div>
         <div><dt>Violated rules</dt><dd>{{ counts.VIOLATED }}</dd></div>
         <div><dt>Unverified rules</dt><dd>{{ counts.UNVERIFIED }}</dd></div>
-        <div><dt>Defeater responses</dt><dd>{{ checks }}</dd></div>
+        <div><dt>Checks run</dt><dd>{{ checks }}</dd></div>
       </dl>
 
       {# The three outcomes a check can have, always stated - a zero is a result too. #}
@@ -581,7 +586,7 @@
       {# What the list below holds, before the controls that narrow it. #}
       <p class="explain">Each rule is shown as it was written, with every part of it
         coloured by the verdict of the check that covered it. Its own verification —
-        the alternatives that were checked, the counter-example behind a violation and the
+        the sub-rules that were checked, the counter-example behind a violation and the
         scene that counter-example describes — is behind <b>View diagnosis</b>. The
         filters below narrow the list by title, by verdict, or by both.</p>
 
@@ -693,8 +698,18 @@
                   <span class="action violated">{{ part.action }}</span></p>
               {% elif part.no_action is defined and part.no_action %}
                 <p class="net-out">Network output:
-                  <span class="action violated">none</span> (no output reaches the
-                  decision threshold, {{ part.threshold }})</p>
+                  <span class="action violated">none</span>
+                  <span class="aside">(no output reaches the decision threshold,
+                    {{ part.threshold }})</span></p>
+              {% endif %}
+              {% if part.margin %}
+                <p class="net-out">Decision margin:
+                  <span class="action info">{{ part.margin.value }}</span>
+                  <span class="aside">(<span class="action
+                    {%- if part.margin.winner == part.action %} violated{% endif %}">
+                    {{- part.margin.winner }}</span> over <span class="action
+                    {%- if part.margin.over in part.allowed %} expected{% endif %}">
+                    {{- part.margin.over }}</span>)</span></p>
               {% endif %}
 
               {% if part.all_rows %}
@@ -742,28 +757,35 @@
                 id="guide-close" data-close>Close</button>
       </div>
       <div class="dlg-body">
-        <h3>Defeater responses</h3>
+        <h3>Checks run</h3>
         <p>A rule may carry exceptions, written with <code>unless</code>. Before anything
-           is verified, each rule is normalized into alternatives that have no exceptions
+           is verified, each rule is normalized into sub-rules that have no exceptions
            left — one for the main case, one for every exception that states a response of
            its own. A rule written as:</p>
         <pre class="form">r when A then B unless C then D</pre>
-        <p>becomes two alternatives, which are what actually gets checked:</p>
+        <p>becomes two sub-rules, which are what actually gets checked:</p>
         <pre class="form">r_main      when A and (not C)   then B
 r_unless1   when A and C         then D</pre>
         <p>So the main case no longer applies where the exception does, and the exception
            carries its own obligation. A rule written without <code>unless</code> stays a
-           single alternative under its own name, and an <code>unless</code> with no
+           single sub-rule under its own name, and an <code>unless</code> with no
            <code>then</code> only withdraws the obligation, so it adds nothing to check.
-           <b>Defeater responses</b> above counts these alternatives — the checks Marabou
-           actually ran.</p>
-        <p>Every other figure above counts <b>rules as written</b>, not alternatives: a
-           rule is compliant only if all of its alternatives are, and one violated
-           alternative makes the whole rule violated. So a rule is counted once, however
-           many alternatives it was split into.</p>
+           <b>Checks run</b> above is the number of these sub-rules, each verified
+           separately by Marabou.</p>
+        <p>A rule may carry several <code>unless</code>. Each one applies only inside the
+           case of the one before it, with or without braces:</p>
+        <pre class="form">r when A then B unless C then D unless E then F</pre>
+        <p>becomes three sub-rules:</p>
+        <pre class="form">r_main      when A and (not C)         then B
+r_unless1   when A and C and (not E)   then D
+r_unless2   when A and C and E         then F</pre>
+        <p>The other counts above refer to <b>whole rules</b>: each rule is counted once,
+           no matter how many sub-rules it is split into. A rule is compliant only if all
+           of its sub-rules are, and one violated sub-rule makes the whole rule
+           violated.</p>
 
         <h3>Unverified cases</h3>
-        <p>Every alternative is handed to Marabou as one question: does an input exist that
+        <p>Every sub-rule is handed to Marabou as one question: does an input exist that
            satisfies the condition yet breaks the response? Marabou answers
            <code>sat</code> — such an input exists, so the rule is violated and the input is
            shown as a counter-example — or <code>unsat</code>: no such input exists, so the
@@ -772,6 +794,14 @@ r_unless1   when A and C         then D</pre>
            typically on a timeout, a resource limit or a solver error. The rule is then
            neither proved nor disproved — an unverified case is not a violation, and not a
            clean result either.</p>
+
+        <h3>Decision margin</h3>
+        <p>How far the output the network chose is above the best output the rule allows.
+           When no output reaches the decision threshold, the threshold takes the place of
+           the chosen output. A large margin is a clear violation; a margin near 0 is
+           almost a tie. Marabou stops at the first counter-example it finds, so a small
+           margin does not mean that the rule is almost respected: another input may break
+           it with a larger margin.</p>
 
         <h3>The verdicts</h3>
         <ul class="legend">

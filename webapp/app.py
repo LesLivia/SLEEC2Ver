@@ -283,6 +283,8 @@ async def verify(request: Request,
         # Kept so the report can show what was actually verified, typed or uploaded.
         "spec_text": spec_text,
         "network_name": network_name,
+        "semantics": output_semantics,
+        "threshold": threshold,
         "groups": groups,
         "code": code,
     }

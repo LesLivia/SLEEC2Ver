@@ -23,3 +23,14 @@ autonomous_driving/CBM/rssgen/
 .dev.vars
 
 .DS_Store
+
+# conference poster sources (local only)
+/poster/
+
+# CARLA image generation: left out for now, remove this line to add the folder
+/CARLA/
+
+# job logs copied from the cluster: they contain cluster paths with user and account names
+CARLA/test/*/server.log
+CARLA/test/*/install.log
+CARLA/test/school_bus_*/report.json

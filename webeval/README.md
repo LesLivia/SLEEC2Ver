@@ -13,6 +13,20 @@ panel and diagnosis as the webapp's results page shows them, beside a form askin
 
 Each environment is submitted when its last rule is answered.
 
+## Version: delivered, older
+
+This study is delivered: do not rebuild it (built 2026-10-23). It reads
+several `unless` the older way. For `when A then B unless C then D unless E then F`:
+
+| Part | Here (older) | Current parser and webapp |
+|---|---|---|
+| main | A and (not C) and (not E) → B | A and (not C) → B |
+| unless1 | A and C → D | A and C and (not E) → D |
+| unless2 | A and E → F | A and C and E → F |
+
+The new reading is in `verifier/sleec2marabou_parser.py`, which the webapp uses. Highway r8
+is also the older one here: a vehicle 5–10 m ahead, now 5–30 m.
+
 ## Layout
 
 ```
@@ -37,6 +51,8 @@ webeval/
 webapp. When the webapp's report changes, copy the change into them by hand.
 
 ## Building the data
+
+**For a new study only.** Do not run this for the delivered one (see *Version* above).
 
 Run from the repo root in WSL, in the webapp's env:
 

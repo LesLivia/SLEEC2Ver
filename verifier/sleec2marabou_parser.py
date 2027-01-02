@@ -4,6 +4,8 @@
 
 import itertools
 
+from textx import get_children_of_type
+
 # Generation options. Override per run via MarabouGenerator(model, config={...}).
 #   target_output_ub: extra upper bound on the output under test, or None for no
 #       bound. Only narrows the search, so it can hide counterexamples; 0.0
@@ -92,7 +94,7 @@ def _names(subject):
 def _number(value):
     """A textX Value -> its number, following '-> constant' references.
 
-    Value is 'INT | -> constant'. textX fills the INT field with 0 when the
+    Value is 'NUMBER | -> constant'. textX fills the NUMBER field with 0 when the
     reference form is used, so the reference is checked first. A loop such as
     'constant a = -> a' never reaches a number and is refused.
     """
@@ -105,6 +107,21 @@ def _number(value):
         value = value.constant.value
     return value.value
 
+
+# What the grammar accepts but the generator cannot check: a check looks at a single
+# decision of the network, and these are about events over time, or are not rules.
+UNSUPPORTED = (
+    'Alternative',   # otherwise
+    'TimeLimit',     # within
+    'INF',           # eventually
+    'EventRel',      # witness, mutualExclusive, equal, happenBefore (between events)
+    'Causation',     # causation
+    'Effect',        # includes
+    'Forbid',        # forbid
+    'UntilEM',       # when ... then ... until (as a relation)
+    'ConcernBlock',  # concern_start
+    'PurposeBlock',  # purpose_start
+)
 
 # A measure relation of the relation block -> the condition it states.
 MEASURE_RELATIONS = {
@@ -148,9 +165,20 @@ class MarabouGenerator:
         if unknown:
             raise ValueError(f"Unknown config option(s): {sorted(unknown)}")
 
+        self._refuse_unsupported()
+
         # Populate symbol tables
         self._scan_definitions()
         self._scan_relations()
+
+    def _refuse_unsupported(self):
+        """Refuse what would otherwise be skipped without a word (see UNSUPPORTED)."""
+        source = self.model._tx_parser.input
+        for node_type in UNSUPPORTED:
+            for node in get_children_of_type(node_type, self.model):
+                line, _ = self.model._tx_parser.pos_to_linecol(node._tx_position)
+                text = source[node._tx_position:node._tx_position_end]
+                raise ValueError(f"line {line}: '{text}' is not supported")
 
     def _scan_definitions(self):
         # 1. Load Constants
@@ -220,9 +248,8 @@ class MarabouGenerator:
 
         Only measure relations constrain a single network evaluation: 'measure
         invariant E' states E, and 'measure <rel> A B' states MEASURE_RELATIONS[rel].
-        The others (event relations, causation, includes, forbid, the timed ones)
-        relate events over time, which a single evaluation does not have, so they
-        are skipped.
+        The others relate events over time, which a single evaluation does not have,
+        so they are refused (see UNSUPPORTED).
         """
         if self.model.relBlock is None:
             return
@@ -280,18 +307,21 @@ class MarabouGenerator:
     def normalize_rules(self):
         """Erase defeaters: one sub-rule for the main case, one per 'unless'.
 
-        when A then B unless C1 then D1 unless C2
-            -> <r>_main     when A and not C1 and not C2  then B
-               <r>_unless1  when A and C1                 then D1
+        Each 'unless' is an exception to the response just before it, and holds
+        only inside the case of the 'unless' before it, with or without braces:
 
-        Every defeater removes its case from the main rule. Only a defeater with
-        a 'then' adds a rule of its own: a bare 'unless C' withdraws the
-        obligation over C, it does not require the opposite, so there is nothing
-        to check there. A rule with no defeater keeps its name. Defeaters are
-        assumed disjoint. A 'then' may be an 'else' chain: it stays one
-        obligation, and its sub-rule carries it whole (see _branches). Fills
-        self.trace with {normalized: original}, and self.rule_text with
-        {original: its text}, skipped rules included.
+        when A then B unless C then D unless E then F
+            -> <r>_main     when A and not C        then B
+               <r>_unless1  when A and C and not E  then D
+               <r>_unless2  when A and C and E      then F
+
+        A bare 'unless C' withdraws the obligation, it does not require the
+        opposite, so it adds no rule of its own; its condition still counts for
+        the 'unless' after it. A rule with no defeater keeps its name. A 'then'
+        may be an 'else' chain: it stays one obligation, and its sub-rule
+        carries it whole (see _branches). Fills self.trace with {normalized:
+        original}, and self.rule_text with {original: its text}, skipped rules
+        included.
         """
         normalized = []
         self.trace = {}
@@ -308,25 +338,31 @@ class MarabouGenerator:
                 continue
 
             occs = self._branches(rule.name, rule.response)
-            defeaters = list(rule.response.defeater or [])
-            if not defeaters:
+            chain = self._unless_chain(rule.response.defeater)
+            if not chain:
                 normalized.append(
                     NormalizedRule(rule.name, rule.name, rule.condition, occs)
                 )
                 continue
 
-            condition = rule.condition
-            for defeater in defeaters:
-                condition = _and(condition, _not(defeater.expr))
             normalized.append(
-                NormalizedRule(f"{rule.name}_main", rule.name, condition, occs)
+                NormalizedRule(f"{rule.name}_main", rule.name,
+                               _and(rule.condition, _not(chain[0].expr)), occs)
             )
-            for i, defeater in enumerate(defeaters, start=1):
+            inside = rule.condition  # the case where every 'unless' so far holds
+            # The loop starts from the first 'unless', chain[0]; only the numbering
+            # starts at 1, for the names (<r>_unless1, ...).
+            for i, defeater in enumerate(chain, start=1):
+                inside = _and(inside, defeater.expr)
                 if defeater.response is None:
-                    continue  # obligation withdrawn, nothing to verify
+                    continue  # bare: obligation withdrawn, nothing to verify
+                condition = inside
+                # As i is one ahead, chain[i] is the next 'unless'. If there is none,
+                # no 'not' condition is added.
+                if i < len(chain):
+                    condition = _and(condition, _not(chain[i].expr))
                 normalized.append(
-                    NormalizedRule(f"{rule.name}_unless{i}", rule.name,
-                                   _and(rule.condition, defeater.expr),
+                    NormalizedRule(f"{rule.name}_unless{i}", rule.name, condition,
                                    self._branches(rule.name, defeater.response))
                 )
 
@@ -335,6 +371,19 @@ class MarabouGenerator:
         if len(self.trace) != len(normalized):
             raise ValueError("normalized rule name collision; rename the clashing rule")
         return normalized
+
+    def _unless_chain(self, defeaters):
+        """Every 'unless' of a rule in text order, flat or in braces:
+
+            then B unless C then D unless E then F      -> [C, E]
+            then B unless C then {D unless E then F}    -> [C, E]
+        """
+        chain = []
+        for defeater in defeaters:
+            chain.append(defeater)
+            if defeater.response is not None:  # a bare 'unless' has no 'then' to look into
+                chain += self._unless_chain(defeater.response.defeater)
+        return chain
 
     def _branches(self, rule_name, response):
         """'then A else B else C' -> [A, B, C]: the response holds if one of them does.
@@ -365,6 +414,10 @@ class MarabouGenerator:
                     f"{{B unless C then D}}' is 'then A else B unless C then A else D'.")
             occs.append(nd.response.occ)
             nd = nd.response.nd
+        for occ in occs:
+            if occ.event.event.name not in self.outputs:
+                raise ValueError(f"rule '{rule_name}': '{occ.event.event.name}' is not a "
+                                 f"network output")
         if len(occs) == 1:
             return occs
 
@@ -522,7 +575,7 @@ class MarabouGenerator:
         val = getattr(term, 'value', None)
         if val is None:
             raise ValueError("uninterpretable operand in condition")
-        if val.__class__.__name__ == 'Value':  # literal INT, or "-> constant"
+        if val.__class__.__name__ == 'Value':  # literal NUMBER, or "-> constant"
             return ('const', _number(val))
         return ('const', self._resolve_value(val.name))  # ScaleParam label
 
